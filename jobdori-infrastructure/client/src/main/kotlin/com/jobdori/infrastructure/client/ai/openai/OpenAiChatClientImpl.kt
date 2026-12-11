@@ -103,6 +103,7 @@ class OpenAiChatClientImpl(
         runCatching {
             llmSpan?.let { span ->
                 span.setTag("use_case", useCase)
+                span.setTag("input_chars", body.messages.filter { it.role == "user" }.sumOf { it.textContent().length })
                 body.messages.firstOrNull { it.role == "system" }?.textContent()?.let { prompt ->
                     val digest = MessageDigest.getInstance("SHA-256").digest(prompt.toByteArray())
                     span.setTag("prompt_hash", HexFormat.of().formatHex(digest).take(8))

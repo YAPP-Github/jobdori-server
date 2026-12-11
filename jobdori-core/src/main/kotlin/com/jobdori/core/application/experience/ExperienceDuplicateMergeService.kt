@@ -80,11 +80,11 @@ class ExperienceDuplicateMergeService(
 
     @Transactional
     fun save(workspaceId: Long, plan: ImportMergePlan) {
-        val newGroups = plan.groups.filter { it.targetProjectId == null }.map { groupPlan ->
+        val newGroups = plan.groups.filter { it.targetProjectId == null }.flatMap { groupPlan ->
             ImportedExperienceCommandGroup(
                 project = groupPlan.project,
                 experiences = groupPlan.experiences.map { it.command },
-            )
+            ).splitByExperienceLimit()
         }
         if (newGroups.isNotEmpty()) {
             experienceImportService.saveAll(workspaceId, newGroups)
@@ -134,7 +134,7 @@ class ExperienceDuplicateMergeService(
             group.experiences.count { it.targetExperienceId != null }
         }
         log.info {
-            "경험 임포트 저장 완료: workspaceId=$workspaceId, 생성 프로젝트=${plan.groups.size - mergedProjectCount}, " +
+            "경험 임포트 저장 완료: workspaceId=$workspaceId, 생성 프로젝트=${newGroups.size}, " +
                 "병합 프로젝트=$mergedProjectCount, " +
                 "생성 경험=${plan.groups.sumOf { it.experiences.size } - mergedExperienceCount}, " +
                 "병합 경험=$mergedExperienceCount"
@@ -380,6 +380,10 @@ class ExperienceDuplicateMergeService(
         "${it.startAt?.toString().orEmpty()}~${it.endAt?.toString().orEmpty()}"
     }.orEmpty()
 }
+
+// 프로젝트당 경험 수 제한을 넘기면 저장 전체가 실패하므로, 넘는 경험은 같은 이름의 새 프로젝트로 나눈다.
+fun ImportedExperienceCommandGroup.splitByExperienceLimit(): List<ImportedExperienceCommandGroup> =
+    experiences.chunked(ExperiencePolicy.MAX_EXPERIENCE_COUNT_PER_PROJECT).map { copy(experiences = it) }
 
 data class ImportMergePlan(
     val groups: List<GroupPlan>,

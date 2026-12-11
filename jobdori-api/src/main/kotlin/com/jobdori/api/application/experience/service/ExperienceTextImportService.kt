@@ -4,6 +4,7 @@ import com.jobdori.common.logger.LoggerExtension.log
 import com.jobdori.core.application.experience.ExperienceAiExtractionService
 import com.jobdori.core.application.experience.ExperienceDuplicateMergeService
 import com.jobdori.core.application.experience.ExperienceImportService
+import com.jobdori.core.application.experience.splitByExperienceLimit
 import com.jobdori.core.application.profile.ExperienceCoreCompetencyService
 import com.jobdori.core.domain.experience.error.ExperieneceEmptyImportedException
 import com.jobdori.core.domain.experience.service.ExperienceReader
@@ -40,7 +41,10 @@ class ExperienceTextImportService(
         }.getOrNull()
 
         if (plan == null) {
-            experienceImportService.saveAll(workspaceId = workspaceId, groups = commands)
+            experienceImportService.saveAll(
+                workspaceId = workspaceId,
+                groups = commands.flatMap { it.splitByExperienceLimit() },
+            )
         } else {
             experienceDuplicateMergeService.save(workspaceId, plan)
         }

@@ -33,6 +33,8 @@ class ExperienceAiExtractionService(
 ) {
 
     fun extract(pdfText: String): ExperienceStarExtractionResult {
+        ExperienceSectionExtractor(aiChatClient, promptTemplateRepository).extract(pdfText, ::buildUserPrompt)?.let { return it }
+
         return extractWithPrompt(
             promptType = PromptType.EXPERIENCE_STAR_EXTRACTION,
             missingPromptMessage = "경험 추출 프롬프트가 없습니다.",

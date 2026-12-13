@@ -21,8 +21,14 @@ import com.jobdori.core.domain.experience.service.command.ExperienceCreateComman
 import com.jobdori.core.domain.experience.service.command.ExperienceProjectCreateCommand
 import com.jobdori.core.domain.prompt.PromptType
 import com.jobdori.core.domain.prompt.repository.PromptTemplateRepository
+import com.jobdori.core.support.concurrent.mapParallel
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+
+private const val MATCH_PARALLELISM = ExperiencePolicy.MAX_PROJECT_COUNT
+
+// 한 번에 많이 물으면 응답이 길어져 60초를 넘기거나 같은 경험을 놓친다
+private const val MATCH_EXPERIENCE_COUNT = 4
 
 @Service
 class ExperienceDuplicateMergeService(
@@ -51,30 +57,30 @@ class ExperienceDuplicateMergeService(
         }
 
         val projectMatches = matchProjects(projects, groups)
-        val experiencesByProjectId = if (projectMatches.any { it.targetProjectId != null }) {
+        val experiencesByProjectId = if (projectMatches.any { it.isNotEmpty() }) {
             experienceReader.findAllActive(workspaceId).groupBy(Experience::projectId)
         } else {
             emptyMap()
         }
 
         return ImportMergePlan(
-            groups = projectMatches.zip(groups).flatMap { (projectPlan, group) ->
-                val projectId = projectPlan.targetProjectId ?: return@flatMap listOf(projectPlan)
-                val existingExperiences = experiencesByProjectId[projectId].orEmpty()
-                splitByProjectCapacity(
-                    projectPlan = projectPlan.copy(
+            groups = groups.zip(projectMatches).mapParallel(MATCH_PARALLELISM) { (group, targets) ->
+                val newPlan = group.toNewPlan()
+                if (targets.isEmpty()) return@mapParallel listOf(newPlan)
+                val existingExperiences = targets.map { experiencesByProjectId[it.targetProjectId].orEmpty() }
+                distribute(
+                    newPlan = newPlan.copy(
                         experiences = matchExperiencesOrKeep(
                             workspaceId = workspaceId,
-                            projectId = projectId,
-                            existingExperiences = existingExperiences,
+                            projectId = checkNotNull(targets.first().targetProjectId),
+                            existingExperiences = existingExperiences.flatten(),
                             newExperiences = group.experiences,
-                            fallback = projectPlan.experiences,
+                            fallback = newPlan.experiences,
                         ),
                     ),
-                    sourceProject = group.project,
-                    existingExperienceCount = existingExperiences.size,
+                    targets = targets.zip(existingExperiences),
                 )
-            },
+            }.flatten(),
         )
     }
 
@@ -161,46 +167,28 @@ class ExperienceDuplicateMergeService(
             .getOrElse { fallback }
     }
 
-    private fun splitByProjectCapacity(
-        projectPlan: ImportMergePlan.GroupPlan,
-        sourceProject: ExperienceProjectCreateCommand,
-        existingExperienceCount: Int,
+    /** 기존 경험과 같은 것은 그 경험이 있는 프로젝트에, 새 경험은 자리가 남은 프로젝트에 나눠 담는다. */
+    private fun distribute(
+        newPlan: ImportMergePlan.GroupPlan,
+        targets: List<Pair<ImportMergePlan.GroupPlan, List<Experience>>>,
     ): List<ImportMergePlan.GroupPlan> {
-        var remainingSlots = (ExperiencePolicy.MAX_EXPERIENCE_COUNT_PER_PROJECT - existingExperienceCount)
-            .coerceAtLeast(0)
-        val retained = mutableListOf<ImportMergePlan.ExperiencePlan>()
-        val overflow = mutableListOf<ImportMergePlan.ExperiencePlan>()
-
-        projectPlan.experiences.forEach { experiencePlan ->
-            if (experiencePlan.targetExperienceId != null) {
-                retained += experiencePlan
-            } else if (remainingSlots > 0) {
-                retained += experiencePlan
-                remainingSlots--
-            } else {
-                overflow += experiencePlan
-            }
+        val (matched, unmatched) = newPlan.experiences.partition { it.targetExperienceId != null }
+        var remaining = unmatched
+        val retained = targets.map { (target, existingExperiences) ->
+            val existingIds = existingExperiences.map(Experience::id)
+            val slots = (ExperiencePolicy.MAX_EXPERIENCE_COUNT_PER_PROJECT - existingIds.size).coerceAtLeast(0)
+            val added = remaining.take(slots)
+            remaining = remaining.drop(slots)
+            target.copy(experiences = matched.filter { it.targetExperienceId in existingIds } + added)
         }
-
-        val retainedProject = projectPlan.copy(experiences = retained)
-        return if (overflow.isEmpty()) {
-            listOf(retainedProject)
-        } else {
-            listOf(
-                retainedProject,
-                ImportMergePlan.GroupPlan(
-                    targetProjectId = null,
-                    project = sourceProject,
-                    experiences = overflow,
-                ),
-            )
-        }
+        return if (remaining.isEmpty()) retained else retained + newPlan.copy(experiences = remaining)
     }
 
+    /** 새 프로젝트마다 합칠 기존 프로젝트를 반환한다. 경험이 많아 같은 이름으로 나뉜 프로젝트는 모두 반환한다. */
     private fun matchProjects(
         projects: List<ExperienceProject>,
         groups: List<ImportedExperienceCommandGroup>,
-    ): List<ImportMergePlan.GroupPlan> {
+    ): List<List<ImportMergePlan.GroupPlan>> {
         val template = promptTemplateRepository.findByType(PromptType.EXPERIENCE_PROJECT_DUPLICATE_MATCH)
             ?: throw AiException("경험 프로젝트 중복 판정 프롬프트를 찾을 수 없습니다.", AiErrorCode.E500_AI_GENERATION_FAILED)
         val result = aiChatClient.generateStructured(
@@ -209,43 +197,54 @@ class ExperienceDuplicateMergeService(
                 responseType = ProjectDuplicateMatchResult::class,
             ),
         )
-        val projectsById = projects.associateBy(ExperienceProject::id)
         val matchesByIndex = result.items.groupBy(ProjectDuplicateMatchItem::index)
             .mapValues { (_, matches) -> matches.first() }
         val usedProjectIds = mutableSetOf<Long>()
+        fun takeSameProjects(name: String, period: Period?) =
+            projects.filter { it.isSameAs(name, period) && usedProjectIds.add(it.id) }
 
+        val sameNameProjects = groups.map { takeSameProjects(it.project.name, it.project.period) }
         return groups.mapIndexed { zeroBasedIndex, group ->
             val match = matchesByIndex[zeroBasedIndex + 1]
-            val project = match?.matchedProjectId?.let(projectsById::get)
-                ?.takeIf { usedProjectIds.add(it.id) }
-            if (project == null) {
-                group.toNewPlan()
-            } else {
+            val matchedProject = match?.matchedProjectId?.let { projects.getOrNull(it - 1) }
+            val targets = sameNameProjects[zeroBasedIndex].ifEmpty {
+                matchedProject?.let { takeSameProjects(it.name, it.period) }.orEmpty()
+            }
+            val merged = match?.takeIf { matchedProject in targets }
+            targets.map { project ->
                 ImportMergePlan.GroupPlan(
                     targetProjectId = project.id,
                     project = ExperienceProjectCreateCommand(
                         name = project.name,
                         summary = firstNonBlank(
-                            match.summary,
+                            merged?.summary.orEmpty(),
                             group.project.summary,
                             project.summary,
                             limit = MAX_PROJECT_SUMMARY_LENGTH,
                         ),
-                        period = match.period.toPeriod() ?: group.project.period ?: project.period,
+                        period = merged?.period?.toPeriod() ?: group.project.period ?: project.period,
                         role = firstNonBlank(
-                            match.role,
+                            merged?.role.orEmpty(),
                             group.project.role.orEmpty(),
                             project.role.orEmpty(),
                             limit = MAX_ROLE_LENGTH,
                         ).ifBlank { null },
                     ),
-                    experiences = group.experiences.map { command ->
-                        ImportMergePlan.ExperiencePlan(targetExperienceId = null, command = command)
-                    },
+                    experiences = emptyList(),
                 )
             }
         }
     }
+
+    private fun ExperienceProject.isSameAs(otherName: String, otherPeriod: Period?): Boolean {
+        val startAt = period?.startAt
+        val otherStartAt = otherPeriod?.startAt
+        return name.isSameText(otherName) &&
+            (startAt == null || otherStartAt == null || startAt == otherStartAt)
+    }
+
+    private fun String.isSameText(other: String): Boolean =
+        filterNot(Char::isWhitespace).equals(other.filterNot(Char::isWhitespace), ignoreCase = true)
 
     private fun matchExperiences(
         existingExperiences: List<Experience>,
@@ -253,21 +252,22 @@ class ExperienceDuplicateMergeService(
     ): List<ImportMergePlan.ExperiencePlan> {
         val template = promptTemplateRepository.findByType(PromptType.EXPERIENCE_DUPLICATE_MERGE)
             ?: throw AiException("경험 중복 판정 프롬프트를 찾을 수 없습니다.", AiErrorCode.E500_AI_GENERATION_FAILED)
-        val result = aiChatClient.generateStructured(
-            template.buildStructured(
-                userPrompt = buildExperiencePrompt(existingExperiences, newExperiences),
-                responseType = ExperienceDuplicateMergeResult::class,
-            ),
-        )
-        val experiencesById = existingExperiences.associateBy(Experience::id)
-        val matchesByIndex = result.items.groupBy(ExperienceDuplicateMergeItem::index)
-            .mapValues { (_, matches) -> matches.first() }
+        val matches = newExperiences.chunked(MATCH_EXPERIENCE_COUNT).mapParallel(MATCH_PARALLELISM) { experiences ->
+            val result = aiChatClient.generateStructured(
+                template.buildStructured(
+                    userPrompt = buildExperiencePrompt(existingExperiences, experiences),
+                    responseType = ExperienceDuplicateMergeResult::class,
+                ),
+            )
+            experiences.indices.map { zeroBasedIndex -> result.items.firstOrNull { it.index == zeroBasedIndex + 1 } }
+        }.flatten()
         val usedExperienceIds = mutableSetOf<Long>()
 
         return newExperiences.mapIndexed { zeroBasedIndex, command ->
-            val match = matchesByIndex[zeroBasedIndex + 1]
-            val experience = match?.matchedExperienceId?.let(experiencesById::get)
-                ?.takeIf { usedExperienceIds.add(it.id) }
+            val match = matches[zeroBasedIndex] ?: ExperienceDuplicateMergeItem(index = zeroBasedIndex + 1)
+            val matched = match.matchedExperienceId?.let { existingExperiences.getOrNull(it - 1) }
+                ?: existingExperiences.firstOrNull { it.title.isSameText(command.title) }
+            val experience = matched?.takeIf { usedExperienceIds.add(it.id) }
             if (experience == null) {
                 ImportMergePlan.ExperiencePlan(targetExperienceId = null, command = command)
             } else {
@@ -314,9 +314,10 @@ class ExperienceDuplicateMergeService(
         groups: List<ImportedExperienceCommandGroup>,
     ): String = buildString {
         appendLine("[기존 프로젝트]")
-        projects.forEach { project ->
+        projects.forEachIndexed { index, project ->
+            // 18자리 id를 주면 AI가 비슷한 다른 id로 잘못 옮겨 적으므로 순번으로 주고받는다
             appendLine(
-                "projectId=${project.id}, name=${project.name}, summary=${project.summary}, " +
+                "projectId=${index + 1}, name=${project.name}, summary=${project.summary}, " +
                     "period=${project.period.toPrompt()}, role=${project.role.orEmpty()}",
             )
         }
@@ -335,8 +336,8 @@ class ExperienceDuplicateMergeService(
         newExperiences: List<ExperienceCreateCommand>,
     ): String = buildString {
         appendLine("[기존 경험]")
-        existingExperiences.forEach { experience ->
-            appendLine(experience.toPrompt("experienceId=${experience.id}"))
+        existingExperiences.forEachIndexed { index, experience ->
+            appendLine(experience.toPrompt("experienceId=${index + 1}"))
         }
         appendLine("[새 경험]")
         newExperiences.forEachIndexed { index, experience ->
@@ -406,7 +407,7 @@ internal data class ProjectDuplicateMatchResult(
 
 internal data class ProjectDuplicateMatchItem(
     val index: Int,
-    val matchedProjectId: Long? = null,
+    val matchedProjectId: Int? = null,
     val summary: String = "",
     val role: String = "",
     val period: ExtractedPeriod = ExtractedPeriod(),
@@ -418,7 +419,7 @@ internal data class ExperienceDuplicateMergeResult(
 
 internal data class ExperienceDuplicateMergeItem(
     val index: Int,
-    val matchedExperienceId: Long? = null,
+    val matchedExperienceId: Int? = null,
     val title: String = "",
     val tags: List<String> = emptyList(),
     val role: String = "",

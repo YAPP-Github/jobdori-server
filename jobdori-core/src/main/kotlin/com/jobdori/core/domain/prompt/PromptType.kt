@@ -9,6 +9,8 @@ enum class PromptType {
     EXPERIENCE_QUESTION_ROOM_GENERATION,
     EXPERIENCE_QUESTION_ROOM_CHAT,
     EXPERIENCE_STAR_EXTRACTION,    // 경험 STAR 추출
+    EXPERIENCE_SECTION_SPLIT,      // 경험 추출 전 회사/프로젝트 구간 찾기. 행이 없으면 나누지 않고 한 번에 추출한다
+    EXPERIENCE_LINE_SPLIT,         // 긴 구간을 자를 경험 시작 줄 찾기
     RESUME_IMPORT_EXTRACTION,      // 이력서 원문 보존형 구조화 추출
     DOCUMENT_TEXT_EXTRACTION,      // 이미지 기반 문서 원문 전사
     RESUME_EXPERIENCE_REWRITE,     // 이력서 문장 생성

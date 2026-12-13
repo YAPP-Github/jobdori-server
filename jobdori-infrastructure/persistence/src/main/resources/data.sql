@@ -704,3 +704,32 @@ VALUES (16, 16, 'PROFILE_CORE_COMPETENCY_JD_TEMPLATE',
 [[문제를 찾을 때 가장 먼저 보는 것 (예: 퍼널 데이터, 사용자 행동 로그)]]에서 출발해 결제 과정의 마찰을 줄여가는 서비스 기획자 [[이름]]입니다. 전환율 수치 뒤에 숨은 사용자의 이유를 이해하기 위해 [[사용자 목소리를 듣는 나만의 방법 (예: VOC 유형 분류, 이탈 사용자 인터뷰)]]을 중요하게 생각합니다. 개선안을 확정할 때는 [[판단 기준 (예: 가설 검증 결과, 정량 지표 변화)]]을 근거로 삼는 편입니다. 결제처럼 작은 불편이 바로 이탈로 이어지는 영역일수록 [[꼼꼼히 들여다보는 부분 (예: 단계별 흐름, 예외 케이스)]]에 집중합니다.',
 null,
 null, now(), now());
+
+-- 17, 18) 경험 추출 전 이력서 나누기
+INSERT INTO ai_model_configs_v1 (id, ai_model_id, name, description, parameters, created_at, updated_at)
+VALUES (17, 1, 'experience.section_split', '경험 추출 전 이력서 나누기', '{"temperature":0.0,"maxTokens":3000}' FORMAT JSON, now(), now());
+
+-- 17) 회사/프로젝트 구간 찾기
+INSERT INTO prompts_v1 (id, ai_model_config_id, type, content, json_schema, deleted_at, created_at, updated_at)
+VALUES (17, 17, 'EXPERIENCE_SECTION_SPLIT',
+'당신은 이력서를 구간으로 나누는 파서다. 입력은 각 줄 앞에 "줄번호| "가 붙어 있다.
+문서를 첫 줄부터 마지막 줄까지 빈틈없이 구간으로 나누고, 각 구간이 시작하는 줄 번호(startLine), 종류(type), 이름(name)을 원문 순서대로 반환한다. 본문은 출력하지 않는다.
+종류(type)
+- COMPANY: 회사 하나. "경력" 영역에서 새 회사 이름이 나올 때마다 새 구간을 시작한다.
+- PROJECT: 프로젝트나 서비스 하나. 새 프로젝트 이름이 나올 때마다 새 구간을 시작한다. 회사 구간 안에서 이름과 기간이 따로 적힌 프로젝트가 나오면, 회사 구간을 끝내고 그 프로젝트 이름 줄에서 PROJECT 구간을 시작한다. 한 회사에 프로젝트가 여러 개면 각각 PROJECT 구간이다.
+- PROJECT에는 동아리, 학회, 학생회, 대외활동, 봉사, 교육 과정, 아르바이트 같은 활동도 포함한다. 활동 이름 아래에 직접 한 일이나 성과가 적혀 있으면 활동마다 활동 이름 줄에서 PROJECT 구간을 시작한다.
+- ETC: 인적사항, 자기소개, 학력, 자격증, 어학, 수상, 기술 목록 등 나머지. 한 일이 적혀 있지 않고 이름과 기간만 나열된 활동도 ETC다.
+규칙
+- startLine은 회사 이름이나 프로젝트 이름이 적힌 줄이다. 그 아래의 기간, 역할, 소개, 담당 업무 줄에서 시작하지 않는다.
+- 회사나 프로젝트 안에 나열된 개별 경험, 과제, 성과("경험 1.", "소제목: 설명", 글머리 기호 등)는 새 구간이 아니다. 앞 구간에 포함한다.
+- 회사나 프로젝트의 내용이 끝나고 학력, 자기소개서, 자격증 등이 시작되면 그 줄에서 반드시 ETC 구간을 시작한다.
+- 경력 영역과 프로젝트 영역이 모두 있으면 두 영역을 모두 나눈다.',
+'{"type":"object","additionalProperties":false,"required":["sections"],"properties":{"sections":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["startLine","type","name"],"properties":{"startLine":{"type":"integer"},"type":{"type":"string","enum":["COMPANY","PROJECT","ETC"]},"name":{"type":"string"}}}}}}',
+null, now(), now());
+
+-- 18) 긴 구간을 자를 경험 시작 줄 찾기
+INSERT INTO prompts_v1 (id, ai_model_config_id, type, content, json_schema, deleted_at, created_at, updated_at)
+VALUES (18, 17, 'EXPERIENCE_LINE_SPLIT',
+'당신은 이력서의 프로젝트 하나를 나눌 위치를 찾는 파서다. 입력은 각 줄 앞에 "줄번호| "가 붙어 있다. 각 경험(개별 업무, 과제, 또는 이름 있는 하위 프로젝트)의 제목이 있는 줄 번호를 순서대로 experienceStartLines에 담는다. 본문은 출력하지 않는다.',
+'{"type":"object","additionalProperties":false,"required":["experienceStartLines"],"properties":{"experienceStartLines":{"type":"array","items":{"type":"integer"}}}}',
+null, now(), now());

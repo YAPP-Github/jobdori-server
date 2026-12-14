@@ -17,8 +17,10 @@ data class OpenAiChatCompletionRequest(
     val model: String,
     val messages: List<Message>,
     val temperature: Double? = null,
-    @JsonProperty("max_tokens") val maxTokens: Int? = null,
+    @JsonProperty("max_completion_tokens") val maxTokens: Int? = null,
     @JsonProperty("top_p") val topP: Double? = null,
+    // none이 아니면 temperature, top_p를 함께 보낼 수 없다. 조합은 DB의 모델 설정(parameters)이 정한다.
+    @JsonProperty("reasoning_effort") val reasoningEffort: String? = null,
     @JsonProperty("response_format") val responseFormat: ResponseFormat? = null,
 ) {
     data class Message(val role: String, val content: Any) {
@@ -78,6 +80,7 @@ data class OpenAiChatCompletionRequest(
             temperature = parameters.temperature,
             maxTokens = parameters.maxTokens,
             topP = parameters.topP,
+            reasoningEffort = parameters.reasoningEffort,
             responseFormat = format,
         )
 
@@ -95,6 +98,7 @@ data class OpenAiChatCompletionRequest(
             temperature = parameters.temperature,
             maxTokens = parameters.maxTokens,
             topP = parameters.topP,
+            reasoningEffort = parameters.reasoningEffort,
         )
     }
 }

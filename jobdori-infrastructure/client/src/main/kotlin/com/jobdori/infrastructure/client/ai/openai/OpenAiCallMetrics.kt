@@ -14,6 +14,7 @@ object OpenAiCallMetrics {
     private val PRICE_PER_1M_TOKENS_USD = mapOf(
         "gpt-4o-mini" to (0.15 to 0.60),
         "gpt-4o" to (2.50 to 10.00),
+        "gpt-6-luna" to (0.10 to 0.50),
     )
 
     fun logSuccess(

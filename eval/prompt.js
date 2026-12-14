@@ -2,10 +2,6 @@ import fs from 'node:fs/promises';
 
 const prompts = JSON.parse(await fs.readFile(new URL('./prompts.json', import.meta.url), 'utf8'));
 
-// promptfoo가 max_tokens 미지정 시 1024를 강제 주입한다. 운영은 max_tokens를 아예 보내지 않으므로
-// maxTokens가 없는 타입은 잘리지 않도록 넉넉한 값을 명시한다.
-const UNLIMITED_MAX_TOKENS = 16384;
-
 export function findPrompt(type) {
   const prompt = prompts.find((item) => item.type === type);
   if (!prompt) throw new Error(`Unknown PROMPT_TYPE: ${type}`);
@@ -15,10 +11,17 @@ export function findPrompt(type) {
 export default async function buildPrompt({ vars }) {
   const type = process.env.PROMPT_TYPE;
   const prompt = findPrompt(type);
+  const parameters = JSON.parse(process.env.MODEL_PARAMETERS);
   const config = {
-    max_tokens: prompt.parameters.maxTokens ?? UNLIMITED_MAX_TOKENS,
-    // temperature는 passthrough로 보낸다. promptfoo는 falsy 검사로 0을 body에서 떨어뜨린다.
-    passthrough: { temperature: prompt.parameters.temperature },
+    // promptfoo는 max_tokens가 없으면 1024를 넣는다. 0이면 필드를 아예 보내지 않는다.
+    max_tokens: 0,
+    // 운영과 같은 본문을 보내려고 passthrough를 쓴다. promptfoo는 temperature 0과
+    // 모르는 모델의 reasoning_effort를 body에서 떨어뜨린다.
+    passthrough: {
+      temperature: parameters.temperature,
+      max_completion_tokens: parameters.maxTokens,
+      reasoning_effort: parameters.reasoningEffort,
+    },
   };
   if (prompt.json_schema) {
     config.response_format = {

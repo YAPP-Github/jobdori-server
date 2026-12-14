@@ -11,7 +11,9 @@ const found = JSON.parse(fs.readFileSync("prompts.json", "utf8")).find((p) => p.
 if (!found) { console.error(`Unknown PROMPT_TYPE: ${type}`); process.exit(1); }
 if (!found.model_name) { console.error(`prompts.json has no model_name for ${type}. Re-run npm run dump.`); process.exit(1); }
 const q = (v) => `'"'"'${String(v).replace(/'"'"'/g, "")}'"'"'`;
-console.log(`export MODEL_NAME=${q(found.model_name)} PROMPT_ID=${q(found.prompt_id)} PROMPT_UPDATED_AT=${q(found.prompt_updated_at)}`);
+const model = process.env.MODEL_NAME || found.model_name;
+const parameters = process.env.MODEL_PARAMETERS || JSON.stringify(found.parameters);
+console.log(`export MODEL_NAME=${q(model)} MODEL_PARAMETERS=${q(parameters)} PROMPT_ID=${q(found.prompt_id)} PROMPT_UPDATED_AT=${q(found.prompt_updated_at)}`);
 ')"
 
 # 골든셋은 저장소에 두지 않는다. 항상 Google Sheets URL이나 로컬 파일 경로를 GOLDENSET으로 받는다.

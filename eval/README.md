@@ -34,13 +34,19 @@ GOLDENSET=<위와 동일> PROMPT_TYPE=JD_META_EXTRACTION npm run eval -- --filte
 
 `npm run eval`은 `prompts.json`에서 해당 타입의 모델명과 프롬프트 버전을 읽어 MODEL_NAME, PROMPT_ID, PROMPT_UPDATED_AT으로 넘긴 뒤 promptfoo를 실행한다. 그래서 결과 표의 프롬프트 라벨에 `JD_META_EXTRACTION prompt=2@2026-07-30T12:41:22.137592 model=gpt-4o-mini` 형태로 버전이 함께 남는다. promptfoo 옵션은 `--` 뒤에 그대로 이어 붙일 수 있다.
 
+모델을 바꿔 비교할 때는 스냅샷을 고치지 않고 `MODEL_NAME`과 `MODEL_PARAMETERS`를 앞에 붙인다. `MODEL_PARAMETERS`는 DB의 `ai_model_configs_v1.parameters`와 같은 JSON이고 스냅샷 값을 통째로 대체한다. 지정한 값은 결과 라벨에 남는다.
+
+```
+MODEL_NAME=gpt-6-luna MODEL_PARAMETERS='{"reasoningEffort":"low"}' GOLDENSET=... PROMPT_TYPE=JD_META_EXTRACTION npm run eval
+```
+
 루브릭은 `rubrics/_common.yaml`과 `rubrics/<PROMPT_TYPE>.yaml`에서 읽는다. 골든셋은 저장소에 없고 GOLDENSET으로 받는다. 비공개 시트는 서비스 계정 자격증명(GOOGLE_APPLICATION_CREDENTIALS)과 뷰어 권한이 필요하다. 첫 실행은 `--filter-first-n 2`로 앞 2건만 돌려 설정과 권한이 맞는지 확인한 뒤 전체를 돌린다. 케이스마다 대상 모델과 judge를 각각 호출하므로(PROFILE_TEXT_POLISH는 pairwise까지 3회) 설정이 틀린 채 전량을 돌리면 비용만 나간다.
 
 release 임계치는 아직 정하지 않았으므로 어떤 값도 걸려 있지 않다.
 
 ## 채점
 
-judge는 평가 대상과 별도의 모델로 호출한다. 기본값은 gpt-4o이고 `JUDGE_MODEL`로 바꿀 수 있다. 대상 14종이 모두 gpt-4o-mini이므로 judge가 한 급 위라는 설계서 조건을 전 타입에서 만족한다. 나중에 어떤 타입을 gpt-4o로 올리면 그 타입은 judge도 함께 올려야 한다. temperature 0, 구조화 출력 강제이며, 한 번의 호출로 그 타입의 모든 축을 채점한다. 대상과 같은 모델로 자기 출력을 채점하면 self-preference bias가 붙기 때문에 대상 provider를 재사용하지 않는다.
+judge는 평가 대상과 별도의 모델로 호출한다. 기본값은 gpt-4o이고 `JUDGE_MODEL`로 바꿀 수 있다. 대상 14종이 모두 gpt-4o-mini이므로 judge가 한 급 위라는 설계서 조건을 전 타입에서 만족한다. 나중에 어떤 타입을 gpt-4o로 올리면 그 타입은 judge도 함께 올려야 한다. judge로 추론 모델(gpt-6 계열 등)을 쓰면 temperature를 거절하므로 `JUDGE_REASONING_EFFORT=low`처럼 추론 강도를 함께 지정한다. 그러면 temperature를 보내지 않는다. temperature 0, 구조화 출력 강제이며, 한 번의 호출로 그 타입의 모든 축을 채점한다. 대상과 같은 모델로 자기 출력을 채점하면 self-preference bias가 붙기 때문에 대상 provider를 재사용하지 않는다.
 
 축의 tier(gate/core/diag)는 judge 응답이 아니라 루브릭 파일을 신뢰한다. judge가 축을 빠뜨리면 그 케이스는 조용히 통과하지 않고 에러로 끝난다.
 
@@ -249,4 +255,4 @@ GOLDENSET=<시트 URL 또는 파일> PROMPT_TYPE=JD_META_EXTRACTION npm run agre
 
 - RESUME_EXPERIENCE_REWRITE 본문축의 위치편향 제거는 기본 비활성이다. 켜는 방법은 위 계산 축 절을 본다.
 - 시스템 프롬프트에 `{tone}` 같은 런타임 치환 자리가 들어오면 치환하지 않고 그대로 평가한다. 현재 DB 프롬프트에는 그런 자리가 없다.
-- maxTokens가 지정되지 않은 타입은 16384로 채워 보낸다. promptfoo가 미지정 시 1024를 강제로 넣어 출력이 잘리기 때문이다. 운영은 max_tokens를 아예 보내지 않는다.
+- maxTokens는 운영과 같이 max_completion_tokens로 보내고, 지정되지 않은 타입은 보내지 않는다. promptfoo가 미지정 시 max_tokens 1024를 강제로 넣어 출력이 잘리므로 `prompt.js`에서 막는다.

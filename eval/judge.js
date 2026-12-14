@@ -144,14 +144,19 @@ const judgeProviders = new Map();
 
 function judgeProvider(key, extraConfig) {
   const model = process.env.JUDGE_MODEL ?? DEFAULT_JUDGE_MODEL;
-  const cacheKey = `${model}:${process.env.JUDGE_TEMPERATURE ?? 0}:${key}`;
+  // 추론 모델은 temperature를 거절하므로 추론 강도를 지정하면 temperature를 보내지 않는다.
+  const reasoningEffort = process.env.JUDGE_REASONING_EFFORT;
+  const sampling = reasoningEffort
+    ? { reasoning_effort: reasoningEffort }
+    // 합의도 측정 때만 온도를 올려 앵커가 모호한 축을 드러낸다. 평소 채점은 0이다.
+    : { temperature: Number(process.env.JUDGE_TEMPERATURE ?? 0) };
+  const cacheKey = `${model}:${JSON.stringify(sampling)}:${key}`;
   if (!judgeProviders.has(cacheKey)) {
     judgeProviders.set(cacheKey, loadApiProvider(`openai:chat:${model}`, {
       options: {
         config: {
-          max_tokens: 4096,
-          // 합의도 측정 때만 온도를 올려 앵커가 모호한 축을 드러낸다. 평소 채점은 0이다.
-          passthrough: { temperature: Number(process.env.JUDGE_TEMPERATURE ?? 0) },
+          max_tokens: 0, // promptfoo가 max_tokens를 넣지 않게 한다(prompt.js 참고)
+          passthrough: { ...sampling, max_completion_tokens: 4096 },
           ...extraConfig,
         },
       },

@@ -60,6 +60,7 @@ class OpenAiChatClientImplTest : StringSpec() {
             sent shouldContain "\"role\":\"user\""
             sent shouldContain "\"temperature\":0.6"
             sent shouldNotContain "response_format"   // 텍스트 경로엔 포맷 미전송
+            sent shouldNotContain "reasoning_effort"
         }
 
         "generateText는 choices가 비면 빈 문자열을 반환한다" {
@@ -77,7 +78,7 @@ class OpenAiChatClientImplTest : StringSpec() {
                 model = "gpt-4o-mini",
                 systemPrompt = "문서를 전사한다",
                 userPrompt = "페이지 순서대로 전사해라",
-                parameters = AiParameters(temperature = 0.0, maxTokens = 4096),
+                parameters = AiParameters(temperature = 0.0, maxTokens = 4096, reasoningEffort = "none"),
                 useCase = "documentTextExtraction",
             )
 
@@ -91,7 +92,8 @@ class OpenAiChatClientImplTest : StringSpec() {
             sent shouldContain "\"model\":\"gpt-4o-mini\""
             sent shouldContain "\"type\":\"image_url\""
             sent shouldContain "data:image/png;base64,AQID"
-            sent shouldContain "\"max_tokens\":4096"
+            sent shouldContain "\"max_completion_tokens\":4096"
+            sent shouldContain "\"reasoning_effort\":\"none\""
         }
 
         "generateStructured는 response_format(json_schema)를 보내고 content JSON을 타입으로 역직렬화한다" {
